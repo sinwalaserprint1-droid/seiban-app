@@ -9,8 +9,10 @@
     body { font-family: 'Meiryo', sans-serif; padding: 12px; color: #333; background-color: #f5f5f5; margin: 0; }
     .card { background: #fff; border-radius: 6px; padding: 12px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
     label { font-weight: bold; font-size: 13px; color: #555; display: block; margin-bottom: 4px; }
-    input[type="text"], input[type="number"] { width: 100%; padding: 10px; box-sizing: border-box; font-size: 15px; border: 1px solid #ccc; border-radius: 4px; margin-bottom: 2px; }
+    input[type="text"], input[type="number"] { width: 100%; padding: 10px; box-sizing: border-box; font-size: 16px; border: 1px solid #ccc; border-radius: 4px; margin-bottom: 2px; }
     .info-text { font-size: 12px; color: #28a745; font-weight: bold; min-height: 16px; margin-bottom: 8px; }
+    .info-text.ng { color: #dc3545; }
+    .info-text.wait { color: #888; }
     .seiban-row { display: flex; gap: 8px; margin-top: 4px; }
     .seiban-row input { flex: 1; }
     .scan-btn { background-color: #6f42c1; color: white; border: none; padding: 0 12px; font-size: 14px; font-weight: bold; border-radius: 4px; cursor: pointer; white-space: nowrap; }
@@ -37,7 +39,7 @@
     .camera-btn { background-color: #17a2b8; color: white; border: none; padding: 12px; font-size: 15px; font-weight: bold; border-radius: 4px; width: 100%; cursor: pointer; margin-top: 5px; }
     #preview { width: 100%; max-height: 180px; object-fit: contain; margin-top: 10px; display: none; border: 1px solid #ccc; border-radius: 4px; }
     .btn-submit { padding: 14px; font-size: 16px; cursor: pointer; background-color: #007bff; color: white; border: none; border-radius: 4px; font-weight: bold; width: 100%; box-sizing: border-box; margin-top: 15px; }
-    .btn-submit:disabled { background-color: #ccc; cursor: not-allowed; }
+    .btn-submit:disabled { background-color: #ccc !important; cursor: not-allowed; }
     #msg { color: #d9534f; font-weight: bold; margin-top: 10px; text-align: center; font-size: 14px; }
     #gas-warning { background: #fff3cd; border: 1px solid #ffc107; border-radius: 6px; padding: 12px; margin-bottom: 12px; font-size: 13px; color: #856404; display: none; }
   </style>
@@ -50,7 +52,9 @@
 
   <div class="card">
     <label for="user_code">担当者コード:</label>
-    <input type="text" id="user_code" placeholder="担当者コードを入力" onchange="checkUser()">
+    <input type="text" id="user_code" placeholder="担当者コードを入力"
+           inputmode="numeric" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+           oninput="onUserInput()" onchange="checkUser()">
     <div id="user_name_disp" class="info-text"></div>
 
     <label>場所コード:</label>
@@ -64,12 +68,16 @@
         </select>
       </div>
     </div>
-    <input type="text" id="loc_code" placeholder="場所コードを入力" onchange="checkLocation()">
+    <input type="text" id="loc_code" placeholder="場所コードを入力"
+           inputmode="numeric" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+           oninput="onLocInput()" onchange="checkLocation()">
     <div id="loc_name_disp" class="info-text"></div>
 
     <label for="seiban">製番入力 / スキャン:</label>
     <div class="seiban-row">
-      <input type="text" id="seiban" placeholder="製番入力または右のボタン" oninput="delaySearch(this.value)" onkeypress="handleKeyPress(event)">
+      <input type="text" id="seiban" placeholder="製番入力または右のボタン"
+             autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false"
+             oninput="onSeibanInput(this.value)" onkeydown="handleKeyPress(event)">
       <button class="scan-btn" onclick="toggleScanner()">🔍 スキャン</button>
     </div>
     <div id="qr-reader"></div>
@@ -92,7 +100,7 @@
 
   <div class="card">
     <label for="input_qty">数量を入力:</label>
-    <input type="number" id="input_qty" placeholder="数量を入力してください">
+    <input type="number" id="input_qty" placeholder="数量を入力してください" inputmode="decimal" min="0" step="any">
   </div>
 
   <div id="msg"></div>
@@ -102,24 +110,41 @@
     // ★ここにGASのデプロイURLを貼り付けてください★
     const GAS_URL = 'https://script.google.com/macros/s/AKfycbwq_7lcRC4makEqI8kL1myW1A-rPl-3FYtbekF1QzxthWhKy_dUjhk6HntqoWXDia-6/exec';
 
-    // 製番フォーマット検証：英数字6桁-英数字3桁（-枝番は任意）
-    function isValidSeiban(val) {
-      return /^[A-Za-z0-9]{6}-[A-Za-z0-9]{3}(-\S+)?$/.test(val.trim());
+    // 全角→半角・空白除去
+    function norm(val) {
+      return String(val || '').normalize('NFKC').replace(/\s/g, '');
     }
 
-    let currentRowNumber = null;
-    let currentUserName = "";
-    let currentLocationName = "";
-    let currentLocCode = "";
+    // 製番フォーマット検証：英数字6桁-英数字3桁（-枝番は任意）
+    function isValidSeiban(val) {
+      return /^[A-Za-z0-9]{6}-[A-Za-z0-9]{3}(-\S+)?$/.test(norm(val));
+    }
+
+    let searchedSeiban = '';     // 検索して見つかった製番（登録にはこれを使う）
+    let userOk = false;
+    let locOk = false;
+    let currentLocCode = '';
     let searchTimer = null;
+    let userTimer = null;
+    let locTimer = null;
+    let userReq = 0, locReq = 0, seibanReq = 0;   // 古い応答を無視するための番号
     let base64Image = null;
     let locMode = 'input';
     let html5QrCode = null;
     let isScanning = false;
+    let submitting = false;
+
+    function $(id) { return document.getElementById(id); }
+
+    function setMsg(text, color) {
+      $('msg').innerText = text;
+      $('msg').style.color = color || '#d9534f';
+    }
 
     async function callGAS(params) {
       const url = GAS_URL + '?' + new URLSearchParams(params).toString();
       const res = await fetch(url);
+      if (!res.ok) throw new Error('通信エラー (' + res.status + ')');
       return await res.json();
     }
 
@@ -129,18 +154,24 @@
         body: JSON.stringify(params),
         headers: { 'Content-Type': 'text/plain' }
       });
+      if (!res.ok) throw new Error('通信エラー (' + res.status + ')');
       return await res.json();
+    }
+
+    // 登録ボタンを押せるかどうか
+    function updateSubmitState() {
+      $('btn-submit').disabled = submitting || !searchedSeiban;
     }
 
     window.onload = async function() {
       if (GAS_URL === 'YOUR_GAS_URL_HERE') {
-        document.getElementById('gas-warning').style.display = 'block';
+        $('gas-warning').style.display = 'block';
         return;
       }
       try {
         const result = await callGAS({ action: 'getLocationList' });
         const locations = result.locations || [];
-        const sel = document.getElementById('loc-list-overlay');
+        const sel = $('loc-list-overlay');
         if (locations.length === 0) {
           sel.innerHTML = '<option value="">--- データなし（場所マスタを確認） ---</option>';
         } else {
@@ -152,106 +183,184 @@
             sel.appendChild(opt);
           });
         }
-      } catch(e) {
+      } catch (e) {
         console.error('場所リスト取得エラー:', e);
       }
+      // ブラウザの自動入力や「戻る」で値が残っている場合も確認する
+      if ($('user_code').value.trim()) checkUser();
+      if ($('loc_code').value.trim()) checkLocation();
     };
 
-    // リストから選択（selectを直接タップで選ぶ）
+    // ===== 担当者 =====
+    function onUserInput() {
+      userOk = false;
+      clearTimeout(userTimer);
+      userTimer = setTimeout(checkUser, 500);
+    }
+
+    async function checkUser() {
+      clearTimeout(userTimer);
+      const code = norm($('user_code').value);
+      const disp = $('user_name_disp');
+      const req = ++userReq;
+      userOk = false;
+      if (!code) { disp.innerText = ''; disp.className = 'info-text'; return; }
+      disp.innerText = '確認中...'; disp.className = 'info-text wait';
+      try {
+        const result = await callGAS({ action: 'lookupUser', code });
+        if (req !== userReq) return;   // 途中で入力が変わったら無視
+        if (result.success) {
+          userOk = true;
+          disp.innerText = '担当者: ' + result.name;
+          disp.className = 'info-text';
+        } else {
+          disp.innerText = '⚠️ ' + (result.msg || '未登録のコードです');
+          disp.className = 'info-text ng';
+        }
+      } catch (e) {
+        if (req !== userReq) return;
+        disp.innerText = '⚠️ 確認できませんでした（通信エラー）';
+        disp.className = 'info-text ng';
+      }
+    }
+
+    // ===== 場所 =====
     function selectLocationFromOverlay(sel) {
       const code = sel.value;
-      if (!code) return;
+      if (code === '') return;
       const name = sel.options[sel.selectedIndex].dataset.name;
+      locReq++;
       currentLocCode = code;
-      currentLocationName = name;
+      locOk = true;
       locMode = 'list';
-      document.getElementById('btn-loc-input').classList.remove('active');
-      document.getElementById('btn-loc-list').classList.add('active');
-      document.getElementById('loc_code').style.display = 'none';
-      document.getElementById('loc_name_disp').innerText = '場所: ' + name + ' (' + code + ')';
+      $('btn-loc-input').classList.remove('active');
+      $('btn-loc-list').classList.add('active');
+      $('loc_code').style.display = 'none';
+      $('loc_name_disp').innerText = '場所: ' + name + ' (' + code + ')';
+      $('loc_name_disp').className = 'info-text';
     }
 
     function switchLocMode(mode) {
       locMode = mode;
-      document.getElementById('loc_code').style.display = (mode === 'input') ? '' : 'none';
-      document.getElementById('btn-loc-input').classList.toggle('active', mode === 'input');
-      document.getElementById('btn-loc-list').classList.toggle('active', mode === 'list');
-      currentLocationName = '';
+      locReq++;
+      $('loc_code').style.display = (mode === 'input') ? '' : 'none';
+      $('btn-loc-input').classList.toggle('active', mode === 'input');
+      $('btn-loc-list').classList.toggle('active', mode === 'list');
       currentLocCode = '';
-      document.getElementById('loc_name_disp').innerText = '';
-      document.getElementById('loc_code').value = '';
-      document.getElementById('loc-list-overlay').selectedIndex = 0;
+      locOk = false;
+      $('loc_name_disp').innerText = '';
+      $('loc_name_disp').className = 'info-text';
+      $('loc_code').value = '';
+      $('loc-list-overlay').selectedIndex = 0;
     }
 
-    async function checkUser() {
-      const code = document.getElementById('user_code').value.trim();
-      if (!code) return;
-      const result = await callGAS({ action: 'lookupUser', code });
-      currentUserName = result.name;
-      document.getElementById('user_name_disp').innerText = '担当者: ' + result.name;
+    function onLocInput() {
+      locOk = false;
+      clearTimeout(locTimer);
+      locTimer = setTimeout(checkLocation, 500);
     }
 
     async function checkLocation() {
-      const code = document.getElementById('loc_code').value.trim();
-      if (!code) return;
-      const result = await callGAS({ action: 'lookupLocation', code });
+      clearTimeout(locTimer);
+      if (locMode !== 'input') return;
+      const code = norm($('loc_code').value);
+      const disp = $('loc_name_disp');
+      const req = ++locReq;
+      locOk = false;
       currentLocCode = code;
-      currentLocationName = result.name;
-      document.getElementById('loc_name_disp').innerText = '場所: ' + result.name;
+      if (!code) { disp.innerText = ''; disp.className = 'info-text'; return; }
+      disp.innerText = '確認中...'; disp.className = 'info-text wait';
+      try {
+        const result = await callGAS({ action: 'lookupLocation', code });
+        if (req !== locReq) return;
+        if (result.success) {
+          locOk = true;
+          disp.innerText = '場所: ' + result.name;
+          disp.className = 'info-text';
+        } else {
+          disp.innerText = '⚠️ ' + (result.msg || '未登録のコードです');
+          disp.className = 'info-text ng';
+        }
+      } catch (e) {
+        if (req !== locReq) return;
+        disp.innerText = '⚠️ 確認できませんでした（通信エラー）';
+        disp.className = 'info-text ng';
+      }
     }
 
+    // ===== スキャナー =====
     function toggleScanner() {
       isScanning ? stopScanner() : startScanner();
     }
 
     function startScanner() {
-      document.getElementById('qr-reader').style.display = 'block';
-      document.getElementById('qr-reader-stop').style.display = 'block';
+      $('qr-reader').style.display = 'block';
+      $('qr-reader-stop').style.display = 'block';
       isScanning = true;
       html5QrCode = new Html5Qrcode("qr-reader");
       html5QrCode.start(
         { facingMode: "environment" },
         { fps: 10, qrbox: { width: 280, height: 120 } },
         (decodedText) => {
-          const cleaned = decodedText.trim();
+          const cleaned = norm(decodedText);
           if (!isValidSeiban(cleaned)) {
-            document.getElementById('msg').innerText = '⚠️ フォーマット不一致: ' + cleaned + '（再スキャン）';
-            document.getElementById('msg').style.color = '#d9534f';
+            setMsg('⚠️ フォーマット不一致: ' + cleaned + '（再スキャン）');
             return;
           }
-          document.getElementById('seiban').value = cleaned;
-          document.getElementById('msg').innerText = '';
+          $('seiban').value = cleaned;
+          setMsg('');
           stopScanner();
+          clearProduct();
           searchSeiban(cleaned);
         },
         () => {}
       ).catch(err => {
-        document.getElementById('msg').innerText = 'カメラ起動エラー: ' + err;
+        setMsg('カメラ起動エラー: ' + err);
         stopScanner();
       });
     }
 
     function stopScanner() {
-      if (html5QrCode && isScanning) html5QrCode.stop().catch(() => {});
-      document.getElementById('qr-reader').style.display = 'none';
-      document.getElementById('qr-reader-stop').style.display = 'none';
+      const q = html5QrCode;
+      if (q && isScanning) q.stop().then(() => q.clear()).catch(() => {});
+      $('qr-reader').style.display = 'none';
+      $('qr-reader-stop').style.display = 'none';
       isScanning = false;
       html5QrCode = null;
     }
 
-    function delaySearch(val) {
-      const cleanVal = val.trim();
-      if (!isValidSeiban(cleanVal)) return;
+    // ===== 製番 =====
+    // 製品表示をクリア（製番を書き換えたら前の検索結果は使わない）
+    function clearProduct() {
+      searchedSeiban = '';
+      seibanReq++;
+      const card = $('info-card');
+      card.classList.remove('status-uncompleted', 'status-completed');
+      $('prod-status').innerText = '-';
+      $('prod-customer').innerText = '-';
+      $('prod-name').innerText = '-';
+      $('prod-qty').innerText = '-';
+      $('btn-submit').style.backgroundColor = '#007bff';
+      $('btn-submit').innerText = '登録する';
+      updateSubmitState();
+    }
+
+    function onSeibanInput(val) {
       clearTimeout(searchTimer);
+      if (searchedSeiban && norm(val) === searchedSeiban) return;
+      if (searchedSeiban) clearProduct();
+      const cleanVal = norm(val);
+      if (!isValidSeiban(cleanVal)) return;
       searchTimer = setTimeout(() => { searchSeiban(cleanVal); }, 800);
     }
 
     function handleKeyPress(e) {
       if (e.key === 'Enter') {
+        e.preventDefault();
         clearTimeout(searchTimer);
-        const val = document.getElementById('seiban').value.trim();
+        const val = norm($('seiban').value);
         if (!isValidSeiban(val)) {
-          document.getElementById('msg').innerText = '⚠️ 製番は「6桁-3桁」形式で入力してください';
+          setMsg('⚠️ 製番は「6桁-3桁」形式で入力してください');
           return;
         }
         searchSeiban(val);
@@ -260,121 +369,148 @@
 
     async function searchSeiban(seibanVal) {
       if (!seibanVal) return;
-      document.getElementById('msg').innerText = 'マスタ検索中...';
-      document.getElementById('msg').style.color = '#555';
-      const result = await callGAS({ action: 'lookupProduct', seiban: seibanVal });
-      const card = document.getElementById('info-card');
-      card.classList.remove('status-uncompleted', 'status-completed');
-      if (result.success) {
-        document.getElementById('prod-customer').innerText = result.customer;
-        document.getElementById('prod-name').innerText = result.name;
-        document.getElementById('prod-qty').innerText = result.quantity + ' 個';
-        document.getElementById('input_qty').value = result.quantity;
-        document.getElementById('msg').innerText = '';
-        currentRowNumber = result.rowNumber;
-        if (result.status === '完了') {
-          card.classList.add('status-completed');
-          document.getElementById('prod-status').innerHTML = '<span style="color:#dc3545;">⚠️ すでに完了済 (' + result.updateTime + ')</span>';
-          document.getElementById('msg').innerText = '※この製番は完了しているため上書き登録になります';
-          document.getElementById('msg').style.color = '#d9534f';
-          document.getElementById('btn-submit').style.backgroundColor = '#dc3545';
-          document.getElementById('btn-submit').innerText = 'この内容で上書き登録する';
-        } else {
-          card.classList.add('status-uncompleted');
-          document.getElementById('prod-status').innerHTML = '<span style="color:#007bff;">[未完了] まだ登録されていません</span>';
-          document.getElementById('btn-submit').style.backgroundColor = '#007bff';
-          document.getElementById('btn-submit').innerText = '登録する';
-        }
-        document.getElementById('btn-submit').disabled = false;
-      } else {
-        document.getElementById('prod-status').innerText = '-';
-        document.getElementById('prod-customer').innerText = '-';
-        document.getElementById('prod-name').innerText = result.msg;
-        document.getElementById('prod-qty').innerText = '-';
-        document.getElementById('btn-submit').disabled = true;
-        document.getElementById('msg').innerText = result.msg;
-        document.getElementById('msg').style.color = '#d9534f';
-        currentRowNumber = null;
-      }
-    }
-
-    function loadPhoto(input) {
-      if (input.files && input.files[0]) {
-        const reader = new FileReader();
-        reader.onload = function(e) {
-          base64Image = e.target.result;
-          document.getElementById('preview').src = base64Image;
-          document.getElementById('preview').style.display = 'block';
-        };
-        reader.readAsDataURL(input.files[0]);
-      }
-    }
-
-    async function submitForm() {
-      const uCode = document.getElementById('user_code').value.trim();
-      const lCode = locMode === 'input'
-        ? document.getElementById('loc_code').value.trim()
-        : currentLocCode;
-      const qty = document.getElementById('input_qty').value.trim();
-      const seibanVal = document.getElementById('seiban').value.trim();
-      if (!uCode || !lCode || !qty || !currentRowNumber) {
-        document.getElementById('msg').innerText = '⚠️ 全項目を入力してください';
-        document.getElementById('msg').style.color = '#d9534f';
+      const req = ++seibanReq;
+      setMsg('マスタ検索中...', '#555');
+      let result;
+      try {
+        result = await callGAS({ action: 'lookupProduct', seiban: seibanVal });
+      } catch (e) {
+        if (req !== seibanReq) return;
+        setMsg('⚠️ 検索できませんでした（通信エラー）');
         return;
       }
-      document.getElementById('btn-submit').disabled = true;
-      document.getElementById('msg').innerText = '登録処理中...';
-      document.getElementById('msg').style.color = '#555';
+      if (req !== seibanReq) return;                       // 古い検索結果は無視
+      if (norm($('seiban').value) !== seibanVal) return;   // 入力が変わっていたら無視
 
-      let imageUrl = null;
-      if (base64Image) {
-        const imgResult = await callGASPost({ action: 'uploadImage', base64Data: base64Image, seiban: seibanVal });
-        if (!imgResult.url || imgResult.url.indexOf('エラー') !== -1) {
-          document.getElementById('msg').innerText = '⚠️ ' + (imgResult.url || imgResult.error);
-          document.getElementById('msg').style.color = '#d9534f';
-          document.getElementById('btn-submit').disabled = false;
-          return;
+      const card = $('info-card');
+      card.classList.remove('status-uncompleted', 'status-completed');
+      if (result.success) {
+        $('prod-customer').innerText = result.customer;
+        $('prod-name').innerText = result.name;
+        $('prod-qty').innerText = result.quantity + ' 個';
+        $('input_qty').value = result.quantity;
+        setMsg('');
+        searchedSeiban = seibanVal;
+        if (result.status === '完了') {
+          card.classList.add('status-completed');
+          $('prod-status').innerHTML = '';
+          const span = document.createElement('span');
+          span.style.color = '#dc3545';
+          span.textContent = '⚠️ すでに完了済 (' + result.updateTime + ')';
+          $('prod-status').appendChild(span);
+          setMsg('※この製番は完了しているため上書き登録になります');
+          $('btn-submit').style.backgroundColor = '#dc3545';
+          $('btn-submit').innerText = 'この内容で上書き登録する';
+        } else {
+          card.classList.add('status-uncompleted');
+          $('prod-status').innerHTML = '<span style="color:#007bff;">[未完了] まだ登録されていません</span>';
+          $('btn-submit').style.backgroundColor = '#007bff';
+          $('btn-submit').innerText = '登録する';
         }
-        imageUrl = imgResult.url;
+      } else {
+        searchedSeiban = '';
+        $('prod-status').innerText = '-';
+        $('prod-customer').innerText = '-';
+        $('prod-name').innerText = result.msg || '検索エラー';
+        $('prod-qty').innerText = '-';
+        setMsg(result.msg || '検索エラー');
       }
-
-      const result = await callGASPost({
-        action: 'updateMaster',
-        rowNumber: currentRowNumber,
-        userCode: uCode,
-        userName: currentUserName,
-        locCode: lCode,
-        locName: currentLocationName,
-        inputQty: qty,
-        imageUrl: imageUrl
-      });
-
-      document.getElementById('msg').style.color = 'green';
-      document.getElementById('msg').innerText = result.msg;
-      setTimeout(resetForm, 1500);
+      updateSubmitState();
     }
 
+    // ===== 写真（長辺1280pxに縮小してから送る） =====
+    function loadPhoto(input) {
+      if (!(input.files && input.files[0])) return;
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const img = new Image();
+        img.onload = function() {
+          const MAX = 1280;
+          let w = img.naturalWidth, h = img.naturalHeight;
+          const scale = Math.min(1, MAX / Math.max(w, h));
+          w = Math.round(w * scale); h = Math.round(h * scale);
+          const canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          base64Image = canvas.toDataURL('image/jpeg', 0.8);
+          $('preview').src = base64Image;
+          $('preview').style.display = 'block';
+        };
+        img.onerror = function() {
+          // 縮小できない形式はそのまま使う
+          base64Image = e.target.result;
+          $('preview').src = base64Image;
+          $('preview').style.display = 'block';
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(input.files[0]);
+    }
+
+    // ===== 登録 =====
+    async function submitForm() {
+      if (submitting) return;
+      const uCode = norm($('user_code').value);
+      const lCode = locMode === 'input' ? norm($('loc_code').value) : currentLocCode;
+      const qty = norm($('input_qty').value);
+
+      if (!uCode || lCode === '' || qty === '' || !searchedSeiban) {
+        setMsg('⚠️ 全項目を入力してください');
+        return;
+      }
+      if (isNaN(Number(qty)) || Number(qty) < 0) {
+        setMsg('⚠️ 数量が正しくありません');
+        return;
+      }
+      if ($('user_name_disp').classList.contains('ng')) {
+        setMsg('⚠️ 担当者コードを確認してください');
+        return;
+      }
+      if ($('loc_name_disp').classList.contains('ng')) {
+        setMsg('⚠️ 場所コードを確認してください');
+        return;
+      }
+
+      submitting = true;
+      updateSubmitState();
+      setMsg('登録処理中...', '#555');
+
+      try {
+        // 担当者名・場所名はGAS側でマスタから引くので、コードだけ送る
+        const result = await callGASPost({
+          action: 'updateMaster',
+          seiban: searchedSeiban,
+          userCode: uCode,
+          locCode: lCode,
+          inputQty: qty,
+          base64Data: base64Image
+        });
+        if (result.success) {
+          setMsg(result.msg, 'green');
+          setTimeout(resetForm, 1500);
+        } else {
+          setMsg('⚠️ ' + (result.msg || '登録に失敗しました'));
+          submitting = false;
+          updateSubmitState();
+        }
+      } catch (e) {
+        setMsg('⚠️ 登録できませんでした（通信エラー）。もう一度押してください');
+        submitting = false;
+        updateSubmitState();
+      }
+    }
+
+    // 登録後のリセット（担当者・場所はそのまま残して連続入力できるようにする）
     function resetForm() {
-      document.getElementById('seiban').value = '';
-      document.getElementById('input_qty').value = '';
-      document.getElementById('prod-customer').innerText = '-';
-      document.getElementById('prod-name').innerText = '-';
-      document.getElementById('prod-qty').innerText = '-';
-      document.getElementById('prod-status').innerText = '-';
-      document.getElementById('preview').style.display = 'none';
-      document.getElementById('preview').src = '';
-      document.getElementById('camera-file').value = '';
-      document.getElementById('msg').innerText = '';
-      document.getElementById('msg').style.color = '#d9534f';
-      const card = document.getElementById('info-card');
-      card.classList.remove('status-uncompleted', 'status-completed');
-      document.getElementById('btn-submit').style.backgroundColor = '#007bff';
-      document.getElementById('btn-submit').innerText = '登録する';
-      document.getElementById('btn-submit').disabled = true;
+      $('seiban').value = '';
+      $('input_qty').value = '';
+      $('preview').style.display = 'none';
+      $('preview').src = '';
+      $('camera-file').value = '';
       base64Image = null;
-      currentRowNumber = null;
-      currentLocCode = '';
-      currentLocationName = '';
+      submitting = false;
+      clearProduct();
+      setMsg('');
     }
   </script>
 
